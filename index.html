@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2TC67HWXNdYMPbATxb7WSB+FCLxan75XwrjExNimzzg='; style-src 'unsafe-inline'; img-src data:; connect-src https://shengke-play-cn.pages.dev/reach https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev/reach https://shengke-trial-cn.netlify.app/reach; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uHpFI4kO48uOYkB64YwmF4Tsx9U9pOxg1hZd9VFg02Y='; style-src 'unsafe-inline'; img-src data:; connect-src https://shengke-play-cn.pages.dev/reach https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev/reach https://shengke-trial-cn.netlify.app/reach https://shengke-trial-cn.netlify.app/load-log https://shengke-play-cn.pages.dev/load-log; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>生克 · 试剑台</title>
 <link rel="icon" href="data:,">
 <style>
@@ -66,20 +66,82 @@ small{font-size:13px;color:#a6bcb9;display:block;margin-top:18px}
   <button type="button" id="line1">备用线路</button>
   <button type="button" id="line2">兼容线路</button>
 </div>
-<noscript>请开启 JavaScript，再刷新页面进入试剑台。</noscript>
+<small style="font-size:12px;opacity:.72">试玩会记录加载耗时和卡点。</small><noscript>请开启 JavaScript，再刷新页面进入试剑台。</noscript>
 </section>
 </main>
 <script>(function landing(routes, labels, mobile) {
   'use strict'
+  const trace = (function diagnostics(routes,mobile){
+ try{
+  const tag=/^#t=([a-f0-9]{32})$/.exec(location.hash)?.[1]||''
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+  const begin=Math.round(performance.timeOrigin),clock=()=>Math.min(86400000,Math.round(performance.now()))
+  const device=mobile?'mobile':'desktop'
+  const queueKey='shengke.load.unreported.'+device
+  let seq=0,probe=-1,latest=''
+  async function push(packet,route=2){
+   if(!packet)return
+   const c=new AbortController()
+   const timer=setTimeout(()=>c.abort(),6500)
+   try{
+    const r=await fetch(routes[route]+'/load-log',{method:'POST',body:packet,mode:'cors',credentials:'omit',
+     referrerPolicy:'same-origin',keepalive:true,redirect:'error',signal:c.signal,headers:{'Content-Type':'text/plain;charset=UTF-8'}})
+    if(r.status!==204)throw Error()
+    if(latest===packet)latest=''
+    try{if(localStorage.getItem(queueKey)===packet)localStorage.removeItem(queueKey)}catch{}
+   }catch{
+    if(route===2)push(packet,0).catch(()=>{})
+   }finally{clearTimeout(timer)}
+  }
+  if(tag){
+   try{
+    const old=JSON.parse(localStorage.getItem(queueKey))
+    if(old?.tag===tag&&old?.error==='lines'&&old?.device===device&&/^[a-f0-9]{32}$/.test(old.id)&&old.stage==='probe'&&
+       Number.isInteger(old.seq)&&old.seq>0&&old.seq<=90&&Number.isInteger(old.ms)&&old.ms>=0&&old.ms<=86400000&&
+       Number.isInteger(old.steps[1][1])&&old.steps[1][1]>=0&&old.steps[1][1]<=old.ms){
+     const packet=JSON.stringify({id:old.id,tag,entry:'github',via:'unknown',device,seq:old.seq,stage:'probe',error:'lines',ms:old.ms,
+      wait:0,progress:-1,steps:[['open',0],['probe',old.steps[1][1]]]})
+     push(packet).catch(()=>{})
+    }
+   }catch{}
+   window.addEventListener('online',()=>{if(latest)push(latest).catch(()=>{})})
+  }
+  function report(stage,err='',via='unknown',at=clock()){
+   try{
+    if(stage==='probe'&&probe===-1)probe=at
+    if(!tag||seq>=90)return
+    const steps=[['open',0]]
+    if(probe!==-1)steps.push(['probe',probe])
+    if(stage==='redirect')steps.push(['redirect',at])
+    const packet=JSON.stringify({id,tag,entry:'github',via,device,seq:++seq,stage,error:err,ms:at,wait:0,progress:-1,steps})
+    latest=packet
+    try{
+     if(err==='lines')localStorage.setItem(queueKey,packet)
+     else if(JSON.parse(localStorage.getItem(queueKey))?.id===id)localStorage.removeItem(queueKey)
+    }catch{}
+    push(packet).catch(()=>{})
+   }catch{}
+  }
+  return {report,go(n){
+   try{
+    const at=clock()
+    report('redirect','',['primary','backup','netlify'][n],at)
+    return '#go='+[id,tag||'-',begin,Math.max(probe,0),at,seq].join('.')
+   }catch{return ''}
+  }}
+ }catch{}
+})(routes,mobile)
   const get = selector => document.querySelector(selector)
   const status = get('#status'), hint = get('#hint'), mark = get('.crest')
   const retry = get('#retry'), lines = get('#lines')
   if (mobile && /MicroMessenger/i.test(navigator.userAgent)) {
+    trace?.report('open','wechat')
     status.textContent = '请用系统浏览器打开'
     hint.textContent = '点右上角菜单，选择在浏览器打开，再横屏试玩。'
     return
   }
   if (!mobile && /Android|iPhone|iPad|Mobile|MicroMessenger/i.test(navigator.userAgent)) {
+    trace?.report('open','device')
     status.textContent = '请在电脑上打开'
     hint.textContent = '将链接复制到新版 Chrome 或 Edge，使用摄像头结印。'
     return
@@ -111,6 +173,7 @@ small{font-size:13px;color:#a6bcb9;display:block;margin-top:18px}
   }
   async function connect(which) {
     if (leaving) return
+    trace?.report('probe')
     const id = ++generation
     cancel()
     mark.classList.add('busy')
@@ -130,10 +193,11 @@ small{font-size:13px;color:#a6bcb9;display:block;margin-top:18px}
       leaving = true
       cancel()
       try { localStorage.setItem(key,String(n)) } catch {}
-      location.replace(routes[n]+(mobile ? '/m/' : '/'))
+      location.replace(routes[n]+(mobile ? '/m/' : '/')+(trace?.go(n)||''))
       return
     }
     cancel()
+    trace?.report('probe','lines')
     mark.classList.remove('busy')
     status.textContent = which < 0 ? '暂时无法连接试剑台' : labels[which]+'未连通 · G'+(which+1)
     hint.textContent = last < 0 ? '未使用试炼令。请重试或手动选线。'
