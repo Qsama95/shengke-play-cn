@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ytBGtSS3LbRglFQEUzNRMC8iejUtbLlLohFjI4Ul1Mk='; style-src 'unsafe-inline'; img-src data:; connect-src https://shengke-play-cn.pages.dev/reach https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev/reach; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2TC67HWXNdYMPbATxb7WSB+FCLxan75XwrjExNimzzg='; style-src 'unsafe-inline'; img-src data:; connect-src https://shengke-play-cn.pages.dev/reach https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev/reach https://shengke-trial-cn.netlify.app/reach; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>生克 · 试剑台</title>
 <link rel="icon" href="data:,">
 <style>
@@ -35,7 +35,10 @@ small{font-size:13px;color:#a6bcb9;display:block;margin-top:18px}
 [hidden]{display:none}
 #status{margin-top:32px;font-size:17px;color:#f4dfb8;letter-spacing:.08em}
 #hint{max-width:22em;margin:10px auto 24px;line-height:1.9}
-#other{background:none;box-shadow:none;border:0;color:#e5c692;font-size:16px;text-decoration:underline;text-underline-offset:6px;letter-spacing:.1em}
+#lines:not([hidden]){display:flex;gap:8px;justify-content:center;margin-top:12px}
+#lines button{min-height:44px;margin:0;padding:7px 2px;background:#0d292881;border:1px solid #d6bc804d;box-shadow:none;color:#efd59e;font:15px/1.45 system-ui,sans-serif;letter-spacing:0;text-indent:0}
+#lines button:hover,#lines button:focus-visible{background:#365652;border-color:#e4c487}
+@media (orientation:landscape) and (max-height:500px){main{padding:10px 16px}.crest{display:none}h1{font-size:38px}#status{margin-top:12px}#hint{margin:4px auto;max-width:35em}#retry{margin-top:6px;padding:7px}}
 @media (prefers-reduced-motion:no-preference){.busy svg{animation:pulse 2.4s ease-in-out infinite}@keyframes pulse{50%{filter:drop-shadow(0 3px 17px #f4c77888);opacity:.7}}}
 </style>
 <main>
@@ -58,43 +61,88 @@ small{font-size:13px;color:#a6bcb9;display:block;margin-top:18px}
 <p role="status" id="status">正在准备试炼…</p>
 <small id="hint"></small>
 <button id="retry" hidden>重新连接</button>
-<button id="other" hidden></button>
+<div id="lines" role="group" aria-label="手动选择线路" hidden>
+  <button type="button" id="line0">主线路</button>
+  <button type="button" id="line1">备用线路</button>
+  <button type="button" id="line2">兼容线路</button>
+</div>
 <noscript>请开启 JavaScript，再刷新页面进入试剑台。</noscript>
 </section>
 </main>
-<script>(()=>{
-  "use strict";
-  const routes=["https://shengke-play-cn.pages.dev/","https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev/"];
-  const status=document.querySelector("#status"),hint=document.querySelector("#hint"),retry=document.querySelector("#retry"),other=document.querySelector("#other"),mark=document.querySelector(".crest");
-  const key="shengke-play-cn.route.v1";
-  let preferred=-1;
-  try{const r=localStorage.getItem(key);if(r==="1"||r==="0")preferred=Number(r)}catch{}
-  async function check(n){
-    mark.classList.add("busy");
-    retry.hidden=other.hidden=true;
-    const c=new AbortController(),timeout=setTimeout(()=>c.abort(),10000);
-    status.textContent=n===0?"正在连接试剑台…":"正在连接备用线路…";
-    hint.textContent="连接成功后，再输入试炼令。";
+<script>(function landing(routes, labels, mobile) {
+  'use strict'
+  const get = selector => document.querySelector(selector)
+  const status = get('#status'), hint = get('#hint'), mark = get('.crest')
+  const retry = get('#retry'), lines = get('#lines')
+  if (mobile && /MicroMessenger/i.test(navigator.userAgent)) {
+    status.textContent = '请用系统浏览器打开'
+    hint.textContent = '点右上角菜单，选择在浏览器打开，再横屏试玩。'
+    return
+  }
+  if (!mobile && /Android|iPhone|iPad|Mobile|MicroMessenger/i.test(navigator.userAgent)) {
+    status.textContent = '请在电脑上打开'
+    hint.textContent = '将链接复制到新版 Chrome 或 Edge，使用摄像头结印。'
+    return
+  }
+  const key = mobile ? 'shengke-play-cn.route.mobile.v2' : 'shengke-play-cn.route.desktop.v2'
+  let last = -1
+  try {
+    const saved = localStorage.getItem(key)
+    const legacy = localStorage.getItem('shengke-play-cn.route.v1')
+    if (['0','1','2'].includes(saved)) last = Number(saved)
+    else if (['0','1'].includes(legacy)) last = Number(legacy)
+  } catch {}
+  const buttons = labels.map((_,n) => get('#line'+n))
+  let generation = 0, pending = [], leaving = false
+  function cancel() {
+    for (const ctrl of pending) ctrl.abort()
+    pending = []
+  }
+  async function probe(n, limit) {
+    const controller = new AbortController()
+    pending.push(controller)
+    const timer = setTimeout(() => controller.abort(),limit)
     try {
-      const r=await fetch(routes[n]+"reach",{mode:"cors",cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:c.signal});
-      if(r.status!==204)throw Error();
-      try{localStorage.setItem(key,String(n))}catch{}
-      location.replace(routes[n]);
-    } catch {
-      mark.classList.remove("busy");
-      status.textContent=n===0?"验证线路未连通 · G1":"备用线路未连通 · G2";
-      hint.textContent="GitHub 已打开，本次未使用试炼令。"+(preferred!==-1?"已激活的玩家请用原线路重试。":"可重试或换条线路。")+"仍无法连接请截图给邀请人。";
-      retry.hidden=other.hidden=false;
-      retry.onclick=()=>check(n);
-      other.textContent=n===0?"试试备用线路":"试试主线路";
-      other.onclick=()=>check(1-n);
-    } finally {clearTimeout(timeout)}
+      const r = await fetch(routes[n]+'/reach',{mode:'cors',credentials:'omit',
+        redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal})
+      return !controller.signal.aborted && r.status === 204
+    } catch { return false }
+    finally { clearTimeout(timer) }
   }
-  if(/Android|iPhone|iPad|Mobile|MicroMessenger/i.test(navigator.userAgent)){
-    status.textContent="请在电脑上打开";
-    hint.textContent="将链接复制到新版 Chrome 或 Edge，使用摄像头结印。";
-    return;
+  async function connect(which) {
+    if (leaving) return
+    const id = ++generation
+    cancel()
+    mark.classList.add('busy')
+    retry.hidden = true
+    lines.hidden = false
+    status.textContent = which < 0 ? '正在连接试剑台…' : '正在连接'+labels[which]+'…'
+    hint.textContent = last < 0 ? '连接较慢时，可手动选线。' : '上次使用'+labels[last]+'。换线不会迁移登录和待上传记录。'
+    // Overlap fresh probes, but prefer the two original hosts in order.
+    // A returning user must explicitly opt in to switching origins.
+    const options = which < 0 ? [0,1,2] : [which]
+    const results = options.map(n => probe(n, which < 0 && n < 2 ? 4500 : 8000))
+    for (let i=0;i<results.length;i++) {
+      const ok = await results[i]
+      if (id !== generation) return
+      if (!ok) continue
+      const n = options[i]
+      leaving = true
+      cancel()
+      try { localStorage.setItem(key,String(n)) } catch {}
+      location.replace(routes[n]+(mobile ? '/m/' : '/'))
+      return
+    }
+    cancel()
+    mark.classList.remove('busy')
+    status.textContent = which < 0 ? '暂时无法连接试剑台' : labels[which]+'未连通 · G'+(which+1)
+    hint.textContent = last < 0 ? '未使用试炼令。请重试或手动选线。'
+      : '已激活请重试'+labels[last]+'。也可手动选线，登录和待上传记录不会随之迁移。'
+    retry.textContent = last < 0 ? '重新连接' : '重试'+labels[last]
+    retry.onclick = () => connect(last)
+    retry.hidden = false
   }
-  check(preferred===1?1:0);
-})();</script>
+  buttons.forEach((b,n) => {b.onclick = () => connect(n)})
+  connect(last)
+})(["https://shengke-play-cn.pages.dev","https://shengke-play-cn-gate.ade-ass-ccess5.workers.dev","https://shengke-trial-cn.netlify.app"],["主线路","备用线路","兼容线路"],false);</script>
 </html>
